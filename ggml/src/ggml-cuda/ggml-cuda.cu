@@ -4479,6 +4479,25 @@ static bool ggml_cuda_try_gdn_gather_skip(ggml_backend_cuda_context & ctx, const
             if (gr->ne[0] != D || v->ne[3] != 1 || ggml_nelements(cur) != D) {
                 return false;
             }
+
+            // PrismML #501: skipping the GET_ROWS removes the only visible reader of the gathered-from state
+            // cache, so a later node may reuse the cache's memory while the GDN kernel still reads it through
+            // gather.base. That is what happens when the state cache is a copy in a reusable compute buffer
+            // (e.g. the host copy made by the scheduler with --no-kv-offload).
+            const char * cache_beg = (const char *) cache->data;
+            const char * cache_end = cache_beg + ggml_nbytes(cache);
+            for (int k = node_idx + 1; k <= j; ++k) {
+                const ggml_tensor * t = cgraph->nodes[k];
+                const char *        b = (const char *) t->data;
+                if (b != nullptr && b < cache_end && cache_beg < b + ggml_nbytes(t)) {
+                    return false;
+                }
+            }
+            // a cache living in a reusable compute buffer can be overwritten by any later node
+            if (cache->buffer && ggml_backend_buffer_get_usage(cache->buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
+                return false;
+            }
+
             ggml_cuda_gated_delta_net_gather gather;
             gather.base       = (const float *) cache->data;
             gather.ids        = (const int32_t *) ids->data;
