@@ -4497,6 +4497,12 @@ static bool ggml_cuda_try_gdn_gather_skip(ggml_backend_cuda_context & ctx, const
             if (cache->buffer && ggml_backend_buffer_get_usage(cache->buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
                 return false;
             }
+            // on a concurrent stream (GGML_CUDA_GRAPH_OPT=1), other nodes can run at the same time as the GDN op
+            for (const auto & [fork_node, event] : ctx.stream_context().concurrent_events) {
+                if (event.stream_mapping.find(n) != event.stream_mapping.end()) {
+                    return false;
+                }
+            }
 
             ggml_cuda_gated_delta_net_gather gather;
             gather.base       = (const float *) cache->data;
