@@ -2864,6 +2864,27 @@ struct common_speculative_impl_ngram_map_k : public common_speculative_impl {
     }
 };
 
+// LLAMA_NGRAM_MOD_SIZE_MI: number of table slots in Mi (default 4). Values outside 1..64 fall back to 4
+// or are clamped to 64 (64 Mi slots = 512 MiB of host RAM), with a warning.
+static size_t ngram_mod_size_from_env() {
+    constexpr long def_mi = 4;
+    constexpr long max_mi = 64;
+    const char * e = std::getenv("LLAMA_NGRAM_MOD_SIZE_MI");
+    long mi = def_mi;
+    if (e != nullptr) {
+        char * end = nullptr;
+        mi = std::strtol(e, &end, 10);
+        if (end == e || *end != '\0' || mi < 1) {
+            LOG_WRN("%s: LLAMA_NGRAM_MOD_SIZE_MI=%s is not a positive integer, using %ld\n", __func__, e, def_mi);
+            mi = def_mi;
+        } else if (mi > max_mi) {
+            LOG_WRN("%s: LLAMA_NGRAM_MOD_SIZE_MI=%ld is above the limit, using %ld\n", __func__, mi, max_mi);
+            mi = max_mi;
+        }
+    }
+    return (size_t) mi * 1024 * 1024;
+}
+
 struct common_speculative_impl_ngram_mod : public common_speculative_impl {
     common_params_speculative_ngram_mod params;
 
@@ -2891,8 +2912,8 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
             uint32_t n_seq)
         : common_speculative_impl(COMMON_SPECULATIVE_TYPE_NGRAM_MOD, n_seq)
         , params(params.ngram_mod)
-        // T17 2026-12-01: Tabellengroesse per LLAMA_NGRAM_MOD_SIZE_MI (Eintraege in Mi, Standard 4 wie bisher); ohne die Variable unveraendert
-        , mod(params.ngram_mod.n_match, ([]() -> size_t { const char * e = std::getenv("LLAMA_NGRAM_MOD_SIZE_MI"); const long mi = e ? std::strtol(e, nullptr, 10) : 4; return (size_t) (mi > 0 ? mi : 4) * 1024 * 1024; })())
+        // table size in Mi slots from LLAMA_NGRAM_MOD_SIZE_MI (default 4, as before); without the variable nothing changes
+        , mod(params.ngram_mod.n_match, ngram_mod_size_from_env())
         , verbose(std::getenv("LLAMA_TRACE") != nullptr) {
         static_assert(sizeof(llama_token) == sizeof(common_ngram_mod::entry_t));
         SPC_INF("ngram-mod table: %zu entries (%.1f MiB)\n", mod.size(), (double) mod.size_bytes() / 1024 / 1024);
